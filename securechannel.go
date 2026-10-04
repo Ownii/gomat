@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/tom-code/gomat/ccm"
@@ -164,12 +165,14 @@ func (sc *SecureChannel) Receive() (DecodedGeneric, error) {
 // When encryption keys are empty plain Message is sent.
 func (sc *SecureChannel) Send(data []byte) error {
 
-	sc.Counter = sc.Counter + 1
+	// Atomic: concurrent senders (and the ack in Receive) must never share a
+	// counter, it is also the AES-CCM nonce.
+	counter := atomic.AddUint32(&sc.Counter, 1)
 	var buffer bytes.Buffer
 	msg := MessageHeader{
 		sessionId:      uint16(sc.session),
 		securityFlags:  0,
-		MessageCounter: sc.Counter,
+		MessageCounter: counter,
 		sourceNodeId:   []byte{1, 2, 3, 4, 5, 6, 7, 8},
 	}
 	msg.Encode(&buffer)
@@ -180,7 +183,7 @@ func (sc *SecureChannel) Send(data []byte) error {
 		add2 := make([]byte, len(header_slice))
 		copy(add2, header_slice)
 
-		nonce := make_nonce3(sc.Counter, sc.local_node)
+		nonce := make_nonce3(counter, sc.local_node)
 
 		c, err := aes.NewCipher(sc.encrypt_key)
 		if err != nil {
