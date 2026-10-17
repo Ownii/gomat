@@ -192,6 +192,12 @@ func (e *CommissionError) Unwrap() error { return e.Err }
 // CommissionWithProgress works like Commission, but calls progress (if not nil) whenever
 // a new step starts. A failure is returned as *CommissionError.
 func CommissionWithProgress(fabric *Fabric, device_ip net.IP, pin int, controller_id, device_id uint64, progress func(CommissionStep)) error {
+	return CommissionAtPort(fabric, device_ip, 5540, pin, controller_id, device_id, progress)
+}
+
+// CommissionAtPort works like CommissionWithProgress for a device listening on
+// another port than 5540, e.g. a Matterbridge child bridge.
+func CommissionAtPort(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, progress func(CommissionStep)) error {
 	step := StepPASE
 	enter := func(s CommissionStep) {
 		step = s
@@ -199,20 +205,20 @@ func CommissionWithProgress(fabric *Fabric, device_ip net.IP, pin int, controlle
 			progress(s)
 		}
 	}
-	if err := commission(fabric, device_ip, pin, controller_id, device_id, enter); err != nil {
+	if err := commission(fabric, device_ip, port, pin, controller_id, device_id, enter); err != nil {
 		return &CommissionError{Step: step, Err: err}
 	}
 	return nil
 }
 
-func commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device_id uint64, enter func(CommissionStep)) error {
+func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, enter func(CommissionStep)) error {
 	enter(StepPASE)
 	if controller_id == device_id {
 		return fmt.Errorf("controller_id and device_id must be different (both are %d); "+
 			"SignCertificate for the device would overwrite the controller's certificate", controller_id)
 	}
 
-	channel, err := startUdpChannel(device_ip, 5540, 55555)
+	channel, err := startUdpChannel(device_ip, port, 55555)
 	if err != nil {
 		return err
 	}
