@@ -164,6 +164,49 @@ func SigmaExchange(fabric *Fabric, controller_id uint64, device_id uint64, secur
 //   - controller_id is identifier of node whioch will be owner/admin of this device
 //   - device_id_id is identifier of "new" device
 func Commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device_id uint64) error {
+	return CommissionWithProgress(fabric, device_ip, pin, controller_id, device_id, nil)
+}
+
+// CommissionStep names a stage of the commissioning flow.
+type CommissionStep string
+
+const (
+	StepPASE        CommissionStep = "pase"
+	StepCredentials CommissionStep = "credentials"
+	StepCASE        CommissionStep = "case"
+	StepComplete    CommissionStep = "completing"
+)
+
+// CommissionError carries the step during which commissioning failed.
+type CommissionError struct {
+	Step CommissionStep
+	Err  error
+}
+
+func (e *CommissionError) Error() string {
+	return fmt.Sprintf("commissioning failed during %s: %v", e.Step, e.Err)
+}
+
+func (e *CommissionError) Unwrap() error { return e.Err }
+
+// CommissionWithProgress works like Commission, but calls progress (if not nil) whenever
+// a new step starts. A failure is returned as *CommissionError.
+func CommissionWithProgress(fabric *Fabric, device_ip net.IP, pin int, controller_id, device_id uint64, progress func(CommissionStep)) error {
+	step := StepPASE
+	enter := func(s CommissionStep) {
+		step = s
+		if progress != nil {
+			progress(s)
+		}
+	}
+	if err := commission(fabric, device_ip, pin, controller_id, device_id, enter); err != nil {
+		return &CommissionError{Step: step, Err: err}
+	}
+	return nil
+}
+
+func commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device_id uint64, enter func(CommissionStep)) error {
+	enter(StepPASE)
 	if controller_id == device_id {
 		return fmt.Errorf("controller_id and device_id must be different (both are %d); "+
 			"SignCertificate for the device would overwrite the controller's certificate", controller_id)
@@ -177,13 +220,17 @@ func Commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device
 		Udp:         channel,
 		ReadTimeout: DefaultReadTimeout,
 	}
+	// The deferred Close reads secure_channel at return time: only assign handshake results
+	// on success, the zero value they return on error would leak the UDP port 55555.
 	defer secure_channel.Close()
 
-	secure_channel, err = Spake2pExchange(pin, channel)
+	pase_channel, err := Spake2pExchange(pin, channel)
 	if err != nil {
 		return err
 	}
+	secure_channel = pase_channel
 
+	enter(StepCredentials)
 	// send csr request
 	var tlvb mattertlv.TLVBuffer
 	tlvb.WriteOctetString(0, CreateRandomBytes(32))
@@ -256,11 +303,14 @@ func Commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device
 	secure_channel.encrypt_key = []byte{}
 	secure_channel.session = 0
 
-	secure_channel, err = SigmaExchange(fabric, controller_id, device_id, secure_channel)
+	enter(StepCASE)
+	case_channel, err := SigmaExchange(fabric, controller_id, device_id, secure_channel)
 	if err != nil {
 		return err
 	}
+	secure_channel = case_channel
 
+	enter(StepComplete)
 	//commissioning complete
 	to_send = EncodeIMInvokeRequest(0, 0x30, 4, []byte{}, false, randomUint16())
 	secure_channel.Send(to_send)
@@ -273,11 +323,10 @@ func Commission(fabric *Fabric, device_ip net.IP, pin int, controller_id, device
 	if err != nil {
 		return err
 	}
-	if commissioning_result == 0 {
-		log.Printf("commissioning OK\n")
-	} else {
-		log.Printf("commissioning error: %d\n", commissioning_result)
+	if commissioning_result != 0 {
+		return fmt.Errorf("device rejected CommissioningComplete with error %d", commissioning_result)
 	}
+	log.Printf("commissioning OK\n")
 	return nil
 }
 
