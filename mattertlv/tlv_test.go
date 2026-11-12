@@ -264,3 +264,28 @@ func TestDecodeValidDataNoError(t *testing.T) {
 		t.Fatalf("expected 0x42, got %d", item.GetItemWithTag(1).GetInt())
 	}
 }
+
+func TestIsSigned(t *testing.T) {
+	tests := []struct {
+		name   string
+		raw    []byte
+		signed bool
+	}{
+		{"int16 -500", []byte{0x21, 0x01, 0x0C, 0xFE}, true},
+		{"int8 5", []byte{0x20, 0x01, 0x05}, true},
+		{"uint16 65036", []byte{0x25, 0x01, 0x0C, 0xFE}, false},
+		{"uint64 max", []byte{0x27, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, false},
+		{"bool", []byte{0x29, 0x01}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := Decode(tc.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := item.IsSigned(); got != tc.signed {
+				t.Fatalf("IsSigned() = %v, want %v", got, tc.signed)
+			}
+		})
+	}
+}

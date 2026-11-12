@@ -53,6 +53,14 @@ func (i TlvItem) GetInt() int {
 func (i TlvItem) GetUint64() uint64 {
 	return uint64(i.valueInt)
 }
+
+// IsSigned reports whether an integer entry was encoded as a signed TLV type.
+// Signed and unsigned integers share one storage field, so callers without a
+// schema need this to render a negative value.
+func (i TlvItem) IsSigned() bool {
+	return i.Type == TypeInt && i.matterType <= 3
+}
+
 func (i TlvItem) GetOctetString() []byte {
 	return i.valueOctetString
 }
