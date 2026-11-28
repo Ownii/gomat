@@ -234,25 +234,26 @@ func (b *TLVBuffer) writeFloat64(tagged bool, tag byte, val float64) {
 	binary.Write(&b.data, binary.LittleEndian, val)
 }
 
-// WriteInt encodes a signed integer in the smallest width that holds it.
-func (b *TLVBuffer) WriteInt(tag byte, val int64)       { b.writeInt(true, tag, val) }
-func (b *TLVBuffer) WriteFloat32(tag byte, val float32) { b.writeFloat32(true, tag, val) }
-func (b *TLVBuffer) WriteFloat64(tag byte, val float64) { b.writeFloat64(true, tag, val) }
-func (b *TLVBuffer) WriteNull(tag byte)                 { b.writeHead(true, tag, 0x14) }
+// The Put* writers take the tag as optional: array elements carry none, so
+// tagged is false there and tag is ignored.
 
-// WriteString encodes a UTF-8 string element. WriteUTF8String predates it and
+// PutInt encodes a signed integer in the smallest width that holds it.
+func (b *TLVBuffer) PutInt(tagged bool, tag byte, val int64) { b.writeInt(tagged, tag, val) }
+
+// PutUInt encodes an unsigned integer in the smallest width that holds it.
+func (b *TLVBuffer) PutUInt(tagged bool, tag byte, val uint64)     { b.writeUInt(tagged, tag, val) }
+func (b *TLVBuffer) PutBool(tagged bool, tag byte, val bool)       { b.writeBool(tagged, tag, val) }
+func (b *TLVBuffer) PutFloat32(tagged bool, tag byte, val float32) { b.writeFloat32(tagged, tag, val) }
+func (b *TLVBuffer) PutFloat64(tagged bool, tag byte, val float64) { b.writeFloat64(tagged, tag, val) }
+func (b *TLVBuffer) PutNull(tagged bool, tag byte)                 { b.writeHead(tagged, tag, 0x14) }
+func (b *TLVBuffer) PutArray(tagged bool, tag byte)                { b.writeHead(tagged, tag, 0x16) }
+
+// PutString encodes a UTF-8 string element. WriteUTF8String predates it and
 // emits an octet string, which existing callers rely on.
-func (b *TLVBuffer) WriteString(tag byte, val string) {
-	b.writeLengthPrefixed(true, tag, 0x0c, []byte(val))
+func (b *TLVBuffer) PutString(tagged bool, tag byte, val string) {
+	b.writeLengthPrefixed(tagged, tag, 0x0c, []byte(val))
 }
 
-// The WriteAnon* forms encode array elements, which carry no tag.
-func (b *TLVBuffer) WriteAnonUInt(val uint64)         { b.writeUInt(false, 0, val) }
-func (b *TLVBuffer) WriteAnonInt(val int64)           { b.writeInt(false, 0, val) }
-func (b *TLVBuffer) WriteAnonBool(val bool)           { b.writeBool(false, 0, val) }
-func (b *TLVBuffer) WriteAnonFloat32(val float32)     { b.writeFloat32(false, 0, val) }
-func (b *TLVBuffer) WriteAnonFloat64(val float64)     { b.writeFloat64(false, 0, val) }
-func (b *TLVBuffer) WriteAnonNull()                   { b.writeHead(false, 0, 0x14) }
-func (b *TLVBuffer) WriteAnonArray()                  { b.writeHead(false, 0, 0x16) }
-func (b *TLVBuffer) WriteAnonString(val string)       { b.writeLengthPrefixed(false, 0, 0x0c, []byte(val)) }
-func (b *TLVBuffer) WriteAnonOctetString(data []byte) { b.writeLengthPrefixed(false, 0, 0x10, data) }
+func (b *TLVBuffer) PutOctetString(tagged bool, tag byte, data []byte) {
+	b.writeLengthPrefixed(tagged, tag, 0x10, data)
+}

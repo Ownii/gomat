@@ -19,7 +19,7 @@ func TestSignedIntRoundtrip(t *testing.T) {
 	for _, v := range []int64{0, -1, 127, -128, -129, 32767, -32769, 1 << 40, -(1 << 40)} {
 		var b TLVBuffer
 		b.WriteAnonStruct()
-		b.WriteInt(1, v)
+		b.PutInt(true, 1, v)
 		b.WriteStructEnd()
 		item := decodeOne(t, &b).GetItemWithTag(1)
 		if item == nil || !item.IsSigned() || int64(item.GetInt()) != v {
@@ -30,7 +30,7 @@ func TestSignedIntRoundtrip(t *testing.T) {
 
 func TestSignedIntUsesSmallestWidth(t *testing.T) {
 	var b TLVBuffer
-	b.WriteInt(1, -1)
+	b.PutInt(true, 1, -1)
 	if want := []byte{0x20, 0x01, 0xff}; !bytes.Equal(b.Bytes(), want) {
 		t.Errorf("got % x, want % x", b.Bytes(), want)
 	}
@@ -39,8 +39,8 @@ func TestSignedIntUsesSmallestWidth(t *testing.T) {
 func TestFloatRoundtrip(t *testing.T) {
 	var b TLVBuffer
 	b.WriteAnonStruct()
-	b.WriteFloat32(1, 1.5)
-	b.WriteFloat64(2, -2.25)
+	b.PutFloat32(true, 1, 1.5)
+	b.PutFloat64(true, 2, -2.25)
 	b.WriteStructEnd()
 	item := decodeOne(t, &b)
 	if f := item.GetItemWithTag(1); f == nil || f.Type != TypeFloat || f.GetFloat() != 1.5 {
@@ -56,7 +56,7 @@ func TestFloatBetweenIntegersKeepsNeighbours(t *testing.T) {
 	var b TLVBuffer
 	b.WriteAnonStruct()
 	b.WriteUInt8(0, 7)
-	b.WriteFloat32(1, 0.5)
+	b.PutFloat32(true, 1, 0.5)
 	b.WriteUInt8(2, 9)
 	b.WriteStructEnd()
 	item := decodeOne(t, &b)
@@ -70,7 +70,7 @@ func TestStringRoundtrip(t *testing.T) {
 		s := strings.Repeat("ä", n/2) + strings.Repeat("x", n%2)
 		var b TLVBuffer
 		b.WriteAnonStruct()
-		b.WriteString(1, s)
+		b.PutString(true, 1, s)
 		b.WriteStructEnd()
 		item := decodeOne(t, &b).GetItemWithTag(1)
 		if item == nil || item.Type != TypeUTF8String || item.GetString() != s {
@@ -94,7 +94,7 @@ func TestOctetStringLongerThan16Bit(t *testing.T) {
 func TestNullRoundtrip(t *testing.T) {
 	var b TLVBuffer
 	b.WriteAnonStruct()
-	b.WriteNull(3)
+	b.PutNull(true, 3)
 	b.WriteStructEnd()
 	if item := decodeOne(t, &b).GetItemWithTag(3); item == nil || item.Type != TypeNull {
 		t.Errorf("got %+v", item)
@@ -105,16 +105,16 @@ func TestAnonymousArrayElements(t *testing.T) {
 	var b TLVBuffer
 	b.WriteAnonStruct()
 	b.WriteArray(0)
-	b.WriteAnonUInt(300)
-	b.WriteAnonInt(-2)
-	b.WriteAnonBool(true)
-	b.WriteAnonString("hi")
-	b.WriteAnonOctetString([]byte{1, 2})
-	b.WriteAnonNull()
-	b.WriteAnonFloat32(1.5)
-	b.WriteAnonFloat64(2.5)
-	b.WriteAnonArray()
-	b.WriteAnonUInt(1)
+	b.PutUInt(false, 0, 300)
+	b.PutInt(false, 0, -2)
+	b.PutBool(false, 0, true)
+	b.PutString(false, 0, "hi")
+	b.PutOctetString(false, 0, []byte{1, 2})
+	b.PutNull(false, 0)
+	b.PutFloat32(false, 0, 1.5)
+	b.PutFloat64(false, 0, 2.5)
+	b.PutArray(false, 0)
+	b.PutUInt(false, 0, 1)
 	b.WriteStructEnd()
 	b.WriteStructEnd()
 	b.WriteStructEnd()
