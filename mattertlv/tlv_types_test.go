@@ -129,3 +129,13 @@ func TestAnonymousArrayElements(t *testing.T) {
 		t.Errorf("elements: %+v", children)
 	}
 }
+
+func TestDumpToStringShowsFloat(t *testing.T) {
+	var b TLVBuffer
+	b.PutFloat32(true, 2, 12.5)
+	var out strings.Builder
+	decodeOne(t, &b).DumpToString(&out, 0)
+	if !strings.Contains(out.String(), "12.5") {
+		t.Errorf("dump lacks the float value: %q", out.String())
+	}
+}

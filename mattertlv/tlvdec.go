@@ -86,6 +86,8 @@ func (i TlvItem) Dump(pad int) {
 		fmt.Printf("null\n")
 	case TypeInt:
 		fmt.Printf("int val:%d\n", i.valueInt)
+	case TypeFloat:
+		fmt.Printf("float val:%v\n", i.valueFloat)
 	case TypeBool:
 		fmt.Printf("bool val:%v\n", i.valueBool)
 	case TypeUTF8String:
@@ -112,6 +114,8 @@ func (i TlvItem) DumpToString(buf *strings.Builder, pad int) {
 		buf.WriteString("null\n")
 	case TypeInt:
 		buf.WriteString(fmt.Sprintf("%d\n", i.valueInt))
+	case TypeFloat:
+		buf.WriteString(fmt.Sprintf("%v\n", i.valueFloat))
 	case TypeBool:
 		buf.WriteString(fmt.Sprintf("%v\n", i.valueBool))
 	case TypeUTF8String:
@@ -144,6 +148,8 @@ func (i TlvItem) DumpWithDict(pad int, path string, dictionary map[string]string
 		fmt.Printf("null\n")
 	case TypeInt:
 		fmt.Printf("%d\n", i.valueInt)
+	case TypeFloat:
+		fmt.Printf("%v\n", i.valueFloat)
 	case TypeBool:
 		fmt.Printf("%v\n", i.valueBool)
 	case TypeUTF8String:
