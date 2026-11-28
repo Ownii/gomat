@@ -16,6 +16,7 @@ const TypeUTF8String ElementType = 3
 const TypeOctetString ElementType = 4
 const TypeList ElementType = 5
 const TypeNull ElementType = 6
+const TypeFloat ElementType = 7
 
 // TlvItem represents one TLV entry.
 type TlvItem struct {
@@ -25,6 +26,7 @@ type TlvItem struct {
 
 	valueBool        bool
 	valueInt         uint64
+	valueFloat       float64
 	valueString      string
 	valueOctetString []byte
 	valueList        []TlvItem
@@ -66,6 +68,11 @@ func (i TlvItem) GetOctetString() []byte {
 }
 func (i TlvItem) GetString() string {
 	return i.valueString
+}
+
+// GetFloat returns the value of a float or double entry.
+func (i TlvItem) GetFloat() float64 {
+	return i.valueFloat
 }
 func (i TlvItem) GetBool() bool {
 	return i.valueBool
@@ -193,6 +200,36 @@ func readByte(buf *bytes.Buffer) (int, error) {
 	return int(tmp), nil
 }
 
+// readLengthPrefixed reads a string body; lengthForm 0, 1, 2 selects the 1, 2
+// or 4 byte length field.
+func readLengthPrefixed(buf *bytes.Buffer, lengthForm byte) ([]byte, error) {
+	var size uint32
+	switch lengthForm {
+	case 0:
+		v, err := readByte(buf)
+		if err != nil {
+			return nil, err
+		}
+		size = uint32(v)
+	case 1:
+		var tmp uint16
+		if err := binary.Read(buf, binary.LittleEndian, &tmp); err != nil {
+			return nil, fmt.Errorf("truncated TLV string length: %w", err)
+		}
+		size = uint32(tmp)
+	default:
+		if err := binary.Read(buf, binary.LittleEndian, &size); err != nil {
+			return nil, fmt.Errorf("truncated TLV string length: %w", err)
+		}
+	}
+	if int(size) > buf.Len() {
+		return nil, fmt.Errorf("truncated TLV string: want %d bytes, have %d", size, buf.Len())
+	}
+	data := make([]byte, size)
+	buf.Read(data)
+	return data, nil
+}
+
 func readTag(tagctrl byte, item *TlvItem, buf *bytes.Buffer) error {
 	if tagctrl == 1 {
 		v, err := readByte(buf)
@@ -305,43 +342,44 @@ func decode(buf *bytes.Buffer, container *TlvItem) error {
 			}
 			current.valueBool = true
 		case 0xa:
-			return fmt.Errorf("unsupported TLV type 0x%x (float)", tp)
+			current.Type = TypeFloat
+			if err := readTag(tagctrl, &current, buf); err != nil {
+				return err
+			}
+			var tmp float32
+			if err := binary.Read(buf, binary.LittleEndian, &tmp); err != nil {
+				return fmt.Errorf("truncated TLV float: %w", err)
+			}
+			current.valueFloat = float64(tmp)
 		case 0xb:
-			return fmt.Errorf("unsupported TLV type 0x%x (double)", tp)
-		case 0xc:
+			current.Type = TypeFloat
+			if err := readTag(tagctrl, &current, buf); err != nil {
+				return err
+			}
+			if err := binary.Read(buf, binary.LittleEndian, &current.valueFloat); err != nil {
+				return fmt.Errorf("truncated TLV double: %w", err)
+			}
+		case 0xc, 0xd, 0xe:
 			current.Type = TypeUTF8String
 			if err := readTag(tagctrl, &current, buf); err != nil {
 				return err
 			}
-			size, err := readByte(buf)
+			data, err := readLengthPrefixed(buf, tp-0xc)
 			if err != nil {
 				return err
 			}
-			current.valueOctetString = make([]byte, size)
-			buf.Read(current.valueOctetString)
-			current.valueString = string(current.valueOctetString)
-		case 0x10:
+			current.valueOctetString = data
+			current.valueString = string(data)
+		case 0x10, 0x11, 0x12:
 			current.Type = TypeOctetString
 			if err := readTag(tagctrl, &current, buf); err != nil {
 				return err
 			}
-			size, err := readByte(buf)
+			data, err := readLengthPrefixed(buf, tp-0x10)
 			if err != nil {
 				return err
 			}
-			current.valueOctetString = make([]byte, size)
-			buf.Read(current.valueOctetString)
-		case 0x11:
-			current.Type = TypeOctetString
-			if err := readTag(tagctrl, &current, buf); err != nil {
-				return err
-			}
-			var size uint16
-			if err := binary.Read(buf, binary.LittleEndian, &size); err != nil {
-				return fmt.Errorf("truncated TLV octet string length: %w", err)
-			}
-			current.valueOctetString = make([]byte, size)
-			buf.Read(current.valueOctetString)
+			current.valueOctetString = data
 		case 0x14:
 			current.Type = TypeNull
 			if err := readTag(tagctrl, &current, buf); err != nil {
