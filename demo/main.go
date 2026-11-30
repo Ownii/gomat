@@ -383,7 +383,7 @@ func test_subscribe(cmd *cobra.Command, args []string) {
 }
 
 func createBasicFabric(id uint64) *gomat.Fabric {
-	cert_manager := gomat.NewFileCertManager(id)
+	cert_manager := gomat.NewFileCertManagerInDir(id, "")
 	err := cert_manager.Load()
 	if err != nil {
 		panic(err)
@@ -726,7 +726,7 @@ func main() {
 			if err != nil {
 				panic(fmt.Sprintf("invalid fabric id %s", fabric_id_str))
 			}
-			cm := gomat.NewFileCertManager(id)
+			cm := gomat.NewFileCertManagerInDir(id, "")
 			err = cm.BootstrapCa()
 			if err != nil {
 				panic(err)

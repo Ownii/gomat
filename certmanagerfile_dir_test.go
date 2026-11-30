@@ -21,23 +21,6 @@ func TestNewFileCertManagerInDirIgnoresEnv(t *testing.T) {
 	}
 }
 
-// The old constructor keeps behaving exactly as it did before the change:
-// default "pem", overridden by PEM_DIR. Other checkouts build against this
-// same fork and must not silently switch their certificate directory.
-func TestNewFileCertManagerKeepsEnvBehaviour(t *testing.T) {
-	t.Setenv("PEM_DIR", "/tmp/from-env")
-	if got := NewFileCertManager(1).dir; got != "/tmp/from-env" {
-		t.Errorf("with PEM_DIR set: got %q, want %q", got, "/tmp/from-env")
-	}
-
-	// t.Setenv above restores the original value after the test, including
-	// after this Unsetenv.
-	os.Unsetenv("PEM_DIR")
-	if got := NewFileCertManager(1).dir; got != "pem" {
-		t.Errorf("without PEM_DIR: got %q, want %q", got, "pem")
-	}
-}
-
 // Full round trip in the target directory: create the CA, load it, issue a
 // user certificate. Needs no network.
 func TestNewFileCertManagerInDirBootstrapAndLoad(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 
 func bootstrap_ca(fabric_id, admin_user uint64) {
 	os.Mkdir("pem", 0700)
-	cm := gomat.NewFileCertManager(fabric_id)
+	cm := gomat.NewFileCertManagerInDir(fabric_id, "")
 	cm.BootstrapCa()
 	cm.Load()
 	if err := cm.CreateUser(admin_user); err != nil {
@@ -28,7 +28,7 @@ func bootstrap_ca(fabric_id, admin_user uint64) {
 }
 
 func loadFabric(fabric_id uint64) *gomat.Fabric {
-	cm := gomat.NewFileCertManager(fabric_id)
+	cm := gomat.NewFileCertManagerInDir(fabric_id, "")
 	cm.Load()
 	return gomat.NewFabric(fabric_id, cm)
 }

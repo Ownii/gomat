@@ -46,8 +46,8 @@ const defaultPemDir = "pem"
 // in dir. An empty dir selects the default directory "pem", relative to the
 // working directory.
 //
-// Prefer this over NewFileCertManager: the directory is a decision of the
-// calling application, not of this library.
+// The directory is a decision of the calling application; this library does
+// not read the environment.
 func NewFileCertManagerInDir(fabric uint64, dir string) *FileCertManager {
 	if dir == "" {
 		dir = defaultPemDir
@@ -58,24 +58,6 @@ func NewFileCertManagerInDir(fabric uint64, dir string) *FileCertManager {
 	}
 }
 
-// NewFileCertManager creates a certificate manager storing its PEM files in
-// "pem", or in the directory named by the PEM_DIR environment variable if it
-// is set.
-//
-// Deprecated: use NewFileCertManagerInDir instead. Reading the environment is
-// the job of the application, not of this library. This constructor is kept
-// so existing callers keep their current certificate directory.
-func NewFileCertManager(fabric uint64) *FileCertManager {
-	cm := NewFileCertManagerInDir(fabric, defaultPemDir)
-	// LookupEnv, not Getenv, and assigned after construction: a set-but-empty
-	// PEM_DIR must keep selecting the empty directory name, exactly as the old
-	// package-level init() did. Routing it through the constructor would map
-	// it back to the default.
-	if envDir, ok := os.LookupEnv("PEM_DIR"); ok {
-		cm.dir = envDir
-	}
-	return cm
-}
 func (cm *FileCertManager) GetCaPublicKey() ecdsa.PublicKey {
 	return cm.ca_private_key.PublicKey
 }

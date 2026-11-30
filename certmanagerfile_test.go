@@ -31,7 +31,7 @@ func setupTestCertManager(t *testing.T) *FileCertManager {
 		t.Fatalf("MkdirAll pem: %v", err)
 	}
 
-	cm := NewFileCertManager(0x110)
+	cm := NewFileCertManagerInDir(0x110, "")
 	if err := cm.BootstrapCa(); err != nil {
 		t.Fatalf("BootstrapCa: %v", err)
 	}
