@@ -3,6 +3,8 @@ package gomat
 import (
 	"errors"
 	"math"
+	"math/rand"
+	"sync"
 	"time"
 )
 
@@ -25,6 +27,12 @@ const (
 	mrpBackoffMargin    = 1.1
 	mrpBackoffThreshold = 1
 	msgCounterWindow    = 32
+)
+
+// The session IDs gomat asks the peer to use for its messages to us.
+const (
+	paseLocalSession = 1
+	caseLocalSession = 222
 )
 
 func (p MRPParams) withDefaults() MRPParams {
@@ -102,4 +110,140 @@ func (w *rxWindow) accept(counter uint32, encrypted bool) (duplicate bool) {
 func (w *rxWindow) advance(by uint32) {
 	w.seen = w.seen<<by | 1<<(by-1)
 	w.max += by
+}
+
+// mrpSession is the MRP state of one session (Core 4.12.6). It sits behind a
+// pointer because SecureChannel values are copied around; every copy of one
+// session must share it, and a new session must not inherit it.
+type mrpSession struct {
+	mu      sync.Mutex
+	pending map[uint16]*pendingMsg // one per exchange (4.12.3)
+	window  rxWindow
+	lastRx  time.Time
+	closed  bool
+	gaveUp  chan uint16
+}
+
+type pendingMsg struct {
+	counter uint32
+	packet  []byte
+	sends   int
+	timer   *time.Timer
+}
+
+func newMRPSession() *mrpSession {
+	return &mrpSession{pending: map[uint16]*pendingMsg{}, gaveUp: make(chan uint16, 1)}
+}
+
+// track registers a reliable message before it is sent, so an ack that beats
+// the registration cannot be missed.
+func (sc *SecureChannel) track(exchange uint16, counter uint32, packet []byte) {
+	m := sc.mrp
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.drop(exchange)
+	p := &pendingMsg{counter: counter, packet: packet, sends: 1}
+	p.timer = time.AfterFunc(sc.nextBackoff(0), func() { sc.retransmit(exchange, p) })
+	m.pending[exchange] = p
+}
+
+// nextBackoff needs m.mu held.
+func (sc *SecureChannel) nextBackoff(sendCount int) time.Duration {
+	active := time.Since(sc.mrp.lastRx) < sc.Peer.withDefaults().ActiveThreshold
+	return backoff(sc.Peer, active, sendCount, rand.Float64())
+}
+
+func (sc *SecureChannel) retransmit(exchange uint16, p *pendingMsg) {
+	m := sc.mrp
+	m.mu.Lock()
+	if m.closed || m.pending[exchange] != p {
+		m.mu.Unlock()
+		return
+	}
+	if p.sends >= mrpMaxTransmissions {
+		delete(m.pending, exchange)
+		m.mu.Unlock()
+		sc.giveUp(exchange)
+		return
+	}
+	attempt := p.sends
+	p.sends++
+	p.timer = time.AfterFunc(sc.nextBackoff(attempt), func() { sc.retransmit(exchange, p) })
+	m.mu.Unlock()
+
+	if err := sc.Udp.send(p.packet); err != nil {
+		sc.forget(exchange, p)
+		return
+	}
+	if sc.OnRetransmit != nil {
+		sc.OnRetransmit(exchange, attempt)
+	}
+}
+
+func (sc *SecureChannel) giveUp(exchange uint16) {
+	if sc.OnGiveUp != nil {
+		sc.OnGiveUp(exchange, ErrNoAck)
+		return
+	}
+	select {
+	case sc.mrp.gaveUp <- exchange:
+	default:
+	}
+	// Wakes a Receive blocked on the socket; it reports ErrNoAck.
+	sc.Udp.Udp.SetReadDeadline(time.Now())
+}
+
+func (sc *SecureChannel) forget(exchange uint16, p *pendingMsg) {
+	m := sc.mrp
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pending[exchange] == p {
+		m.drop(exchange)
+	}
+}
+
+// drop needs m.mu held.
+func (m *mrpSession) drop(exchange uint16) {
+	if p := m.pending[exchange]; p != nil {
+		p.timer.Stop()
+		delete(m.pending, exchange)
+	}
+}
+
+// received notes peer activity and removes the pending message an ack refers to.
+func (m *mrpSession) received(proto ProtocolMessageHeader) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastRx = time.Now()
+	if proto.ExchangeFlags&exchangeFlagsAcknowledge == 0 {
+		return
+	}
+	for exchange, p := range m.pending {
+		if p.counter == proto.ackCounter {
+			m.drop(exchange)
+			return
+		}
+	}
+}
+
+// CancelExchange stops retransmitting the pending message of an exchange the
+// caller has given up on.
+func (sc *SecureChannel) CancelExchange(exchange uint16) {
+	if m := sc.mrp; m != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.drop(exchange)
+	}
+}
+
+func (m *mrpSession) close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	for exchange := range m.pending {
+		m.drop(exchange)
+	}
 }

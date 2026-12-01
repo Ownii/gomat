@@ -50,8 +50,7 @@ func (sc *sigmaContext) genSigma1(fabric *Fabric, device_id uint64) {
 	rand.Read(initiatorRandom)
 	tlvx.WriteOctetString(1, initiatorRandom)
 
-	sessionId := 222
-	tlvx.WriteUInt(2, mattertlv.TYPE_UINT_2, uint64(sessionId))
+	tlvx.WriteUInt(2, mattertlv.TYPE_UINT_2, caseLocalSession)
 
 	var destination_message bytes.Buffer
 	destination_message.Write(initiatorRandom)

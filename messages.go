@@ -37,6 +37,7 @@ const INTERACTION_OPCODE_TIMED_REQ Opcode = 0xa
 
 const exchangeFlagsInitiator = 1
 const exchangeFlagsAcknowledge = 2
+const exchangeFlagsReliable = 4
 
 type MessageHeader struct {
 	flags             byte
@@ -173,10 +174,10 @@ func pBKDFParamRequest(exchange uint16) []byte {
 	tlvx.WriteAnonStruct()
 	initiator_random := make([]byte, 32)
 	rand.Read(initiator_random)
-	tlvx.WriteOctetString(0x1, initiator_random)       // initiator random
-	tlvx.WriteUInt(0x2, mattertlv.TYPE_UINT_2, 0x0001) //initator session-id
-	tlvx.WriteUInt(0x3, mattertlv.TYPE_UINT_1, 0x00)   // passcode id
-	tlvx.WriteBool(0x4, false)                         // has pbkdf
+	tlvx.WriteOctetString(0x1, initiator_random)                 // initiator random
+	tlvx.WriteUInt(0x2, mattertlv.TYPE_UINT_2, paseLocalSession) //initator session-id
+	tlvx.WriteUInt(0x3, mattertlv.TYPE_UINT_1, 0x00)             // passcode id
+	tlvx.WriteBool(0x4, false)                                   // has pbkdf
 	tlvx.WriteStructEnd()
 	buffer.Write(tlvx.Bytes())
 	return buffer.Bytes()

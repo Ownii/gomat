@@ -68,6 +68,19 @@ type SecureChannel struct {
 	Counter     uint32
 	session     int
 	ReadTimeout time.Duration
+
+	// Peer holds the timings the peer advertises (SII/SAI/SAT); zero fields mean
+	// the spec defaults.
+	Peer MRPParams
+	// OnRetransmit, OnGiveUp and OnDuplicate are optional hooks for logging
+	// and for failing a waiting exchange. Without OnGiveUp, a give-up makes
+	// Receive return ErrNoAck instead.
+	OnRetransmit func(exchangeID uint16, attempt int)
+	OnGiveUp     func(exchangeID uint16, err error)
+	OnDuplicate  func(exchangeID uint16, counter uint32)
+
+	mrp          *mrpSession
+	localSession uint16
 }
 
 // StartSecureChannel initializes secure channel for plain unencrypted communication.
@@ -81,6 +94,7 @@ func StartSecureChannel(remote_ip net.IP, remote_port, local_port int) (SecureCh
 	return SecureChannel{
 		Udp:     udp,
 		Counter: randomUint32(),
+		mrp:     newMRPSession(),
 	}, nil
 }
 
@@ -132,6 +146,10 @@ func (sc *SecureChannel) Receive() (DecodedGeneric, error) {
 		}
 	}
 
+	if sc.mrp != nil {
+		sc.mrp.received(out.ProtocolHeader)
+	}
+
 	if out.ProtocolHeader.ProtocolId == 0 {
 		if out.ProtocolHeader.Opcode == SEC_CHAN_OPCODE_ACK { // standalone ack
 			return sc.Receive()
@@ -163,8 +181,36 @@ func (sc *SecureChannel) Receive() (DecodedGeneric, error) {
 // Send sends Protocol Message via secure channel. It creates Matter Message by adding Message Header.
 // Protocol Message is aes-ccm encrypted when channel does have encryption keys.
 // When encryption keys are empty plain Message is sent.
+// A message with the R flag is retransmitted until the peer acknowledges it (Core 4.12).
 func (sc *SecureChannel) Send(data []byte) error {
+	counter, packet, err := sc.seal(data)
+	if err != nil {
+		return err
+	}
+	var proto ProtocolMessageHeader
+	proto.Decode(bytes.NewBuffer(data))
+	if sc.mrp == nil || proto.ExchangeFlags&exchangeFlagsReliable == 0 {
+		return sc.Udp.send(packet)
+	}
+	sc.track(proto.ExchangeId, counter, packet)
+	if err := sc.Udp.send(packet); err != nil {
+		sc.CancelExchange(proto.ExchangeId)
+		return err
+	}
+	return nil
+}
 
+func (sc *SecureChannel) sendOnce(data []byte) error {
+	_, packet, err := sc.seal(data)
+	if err != nil {
+		return err
+	}
+	return sc.Udp.send(packet)
+}
+
+// seal adds the message header and encrypts; the bytes are final, so a
+// retransmission reuses them unchanged (4.12.5.1).
+func (sc *SecureChannel) seal(data []byte) (uint32, []byte, error) {
 	// Atomic: concurrent senders (and the ack in Receive) must never share a
 	// counter, it is also the AES-CCM nonce.
 	counter := atomic.AddUint32(&sc.Counter, 1)
@@ -178,33 +224,33 @@ func (sc *SecureChannel) Send(data []byte) error {
 	msg.Encode(&buffer)
 	if len(sc.encrypt_key) == 0 {
 		buffer.Write(data)
-	} else {
-		header_slice := buffer.Bytes()
-		add2 := make([]byte, len(header_slice))
-		copy(add2, header_slice)
-
-		nonce := make_nonce3(counter, sc.local_node)
-
-		c, err := aes.NewCipher(sc.encrypt_key)
-		if err != nil {
-			return err
-		}
-		ccm, err := ccm.NewCCM(c, 16, len(nonce))
-		if err != nil {
-			return err
-		}
-		CipherText := ccm.Seal(nil, nonce, data, add2)
-		buffer.Write(CipherText)
+		return counter, buffer.Bytes(), nil
 	}
+	header_slice := buffer.Bytes()
+	add2 := make([]byte, len(header_slice))
+	copy(add2, header_slice)
 
-	err := sc.Udp.send(buffer.Bytes())
-	return err
+	nonce := make_nonce3(counter, sc.local_node)
+
+	c, err := aes.NewCipher(sc.encrypt_key)
+	if err != nil {
+		return 0, nil, err
+	}
+	ccm, err := ccm.NewCCM(c, 16, len(nonce))
+	if err != nil {
+		return 0, nil, err
+	}
+	buffer.Write(ccm.Seal(nil, nonce, data, add2))
+	return counter, buffer.Bytes(), nil
 }
 
 // Close secure channel. Send close session message to remote end and relase UDP port.
 func (sc *SecureChannel) Close() {
 	if sc.Udp == nil || sc.Udp.Udp == nil {
 		return
+	}
+	if sc.mrp != nil {
+		sc.mrp.close()
 	}
 	sc.closeSession()
 	sc.Udp.Udp.Close()
@@ -216,5 +262,6 @@ func (sc *SecureChannel) closeSession() {
 		ProtocolId:   0,
 		ProtocolCode: 3, //close session
 	})
-	sc.Send(sr)
+	// Once: the session ends either way, a retransmission would only hit a closed socket.
+	sc.sendOnce(sr)
 }

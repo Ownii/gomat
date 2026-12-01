@@ -21,6 +21,7 @@ func Spake2pExchange(pin int, udp *udpChannel) (SecureChannel, error) {
 		session:     0,
 		Counter:     randomUint32(),
 		ReadTimeout: DefaultReadTimeout,
+		mrp:         newMRPSession(),
 	}
 
 	pbkdf_request := pBKDFParamRequest(exchange)
@@ -83,13 +84,15 @@ func Spake2pExchange(pin int, udp *udpChannel) (SecureChannel, error) {
 	}
 
 	secure_channel = SecureChannel{
-		Udp:         udp,
-		decrypt_key: sctx.decrypt_key,
-		encrypt_key: sctx.encrypt_key,
-		remote_node: []byte{0, 0, 0, 0, 0, 0, 0, 0},
-		local_node:  []byte{0, 0, 0, 0, 0, 0, 0, 0},
-		session:     int(pbkdf_response_session),
-		ReadTimeout: DefaultReadTimeout,
+		Udp:          udp,
+		decrypt_key:  sctx.decrypt_key,
+		encrypt_key:  sctx.encrypt_key,
+		remote_node:  []byte{0, 0, 0, 0, 0, 0, 0, 0},
+		local_node:   []byte{0, 0, 0, 0, 0, 0, 0, 0},
+		session:      int(pbkdf_response_session),
+		ReadTimeout:  DefaultReadTimeout,
+		mrp:          newMRPSession(),
+		localSession: paseLocalSession,
 	}
 
 	return secure_channel, nil
@@ -155,6 +158,8 @@ func SigmaExchange(fabric *Fabric, controller_id uint64, device_id uint64, secur
 	secure_channel.remote_node = id_to_bytes(device_id)
 	secure_channel.local_node = id_to_bytes(controller_id)
 	secure_channel.session = sigma_context.session
+	secure_channel.mrp = newMRPSession()
+	secure_channel.localSession = caseLocalSession
 	return secure_channel, nil
 }
 
@@ -249,7 +254,7 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 	}
 
 	enter(StepCASE)
-	unsecured := SecureChannel{Udp: udp, Counter: randomUint32(), ReadTimeout: failSafeReadTimeout}
+	unsecured := SecureChannel{Udp: udp, Counter: randomUint32(), ReadTimeout: failSafeReadTimeout, mrp: newMRPSession()}
 	case_channel, err := SigmaExchange(fabric, controller_id, device_id, unsecured)
 	if err != nil {
 		return err
