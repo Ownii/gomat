@@ -211,33 +211,61 @@ func CommissionAtPort(fabric *Fabric, device_ip net.IP, port int, pin int, contr
 	return nil
 }
 
-func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, enter func(CommissionStep)) error {
+func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, enter func(CommissionStep)) (err error) {
 	enter(StepPASE)
 	if controller_id == device_id {
 		return fmt.Errorf("controller_id and device_id must be different (both are %d); "+
 			"SignCertificate for the device would overwrite the controller's certificate", controller_id)
 	}
 
-	channel, err := startUdpChannel(device_ip, port, 55555)
+	udp, err := startUdpChannel(device_ip, port, 55555)
 	if err != nil {
 		return err
 	}
-	secure_channel := SecureChannel{
-		Udp:         channel,
-		ReadTimeout: DefaultReadTimeout,
-	}
-	// The deferred Close reads secure_channel at return time: only assign handshake results
-	// on success, the zero value they return on error would leak the UDP port 55555.
-	defer secure_channel.Close()
+	defer udp.Udp.Close()
 
-	pase_channel, err := Spake2pExchange(pin, channel)
+	pase, err := Spake2pExchange(pin, udp)
 	if err != nil {
 		return err
 	}
-	secure_channel = pase_channel
+	pase.ReadTimeout = failSafeReadTimeout
+	var operational *SecureChannel
+	defer func() {
+		if err != nil {
+			disarmFailSafe(&pase)
+			pase.closeSession()
+		}
+		if operational != nil {
+			operational.closeSession()
+		}
+	}()
 
 	enter(StepCredentials)
-	// send csr request
+	if err := armFailSafe(&pase, readFailSafeExpiry(&pase)); err != nil {
+		return err
+	}
+	if err := addOperationalCredentials(&pase, fabric, controller_id, device_id); err != nil {
+		return err
+	}
+
+	enter(StepCASE)
+	unsecured := SecureChannel{Udp: udp, Counter: randomUint32(), ReadTimeout: failSafeReadTimeout}
+	case_channel, err := SigmaExchange(fabric, controller_id, device_id, unsecured)
+	if err != nil {
+		return err
+	}
+	operational = &case_channel
+
+	enter(StepComplete)
+	if err := commissioningComplete(operational); err != nil {
+		return err
+	}
+	log.Printf("commissioning OK\n")
+	return nil
+}
+
+// addOperationalCredentials runs CSRRequest, AddTrustedRootCertificate and AddNOC.
+func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, controller_id, device_id uint64) error {
 	var tlvb mattertlv.TLVBuffer
 	tlvb.WriteOctetString(0, CreateRandomBytes(32))
 	to_send := EncodeIMInvokeRequest(0, 0x3e, 4, tlvb.Bytes(), false, randomUint16())
@@ -277,7 +305,6 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 		return fmt.Errorf("unexpected status to AddTrustedRootCertificate %d", resp_status)
 	}
 
-	//noc_x509 := sign_cert(csrp, 2, "user")
 	noc_x509, err := fabric.CertificateManager.SignCertificate(csrp.PublicKey.(*ecdsa.PublicKey), device_id)
 	if err != nil {
 		return err
@@ -304,35 +331,6 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 	if resp_status_add_noc != 0 {
 		return fmt.Errorf("unexpected status to AddNOC %d", resp_status_add_noc)
 	}
-
-	secure_channel.decrypt_key = []byte{}
-	secure_channel.encrypt_key = []byte{}
-	secure_channel.session = 0
-
-	enter(StepCASE)
-	case_channel, err := SigmaExchange(fabric, controller_id, device_id, secure_channel)
-	if err != nil {
-		return err
-	}
-	secure_channel = case_channel
-
-	enter(StepComplete)
-	//commissioning complete
-	to_send = EncodeIMInvokeRequest(0, 0x30, 4, []byte{}, false, randomUint16())
-	secure_channel.Send(to_send)
-
-	respx, err := secure_channel.Receive()
-	if err != nil {
-		return err
-	}
-	commissioning_result, err := respx.Tlv.GetIntRec([]int{1, 0, 0, 1, 0})
-	if err != nil {
-		return err
-	}
-	if commissioning_result != 0 {
-		return fmt.Errorf("device rejected CommissioningComplete with error %d", commissioning_result)
-	}
-	log.Printf("commissioning OK\n")
 	return nil
 }
 

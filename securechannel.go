@@ -206,11 +206,15 @@ func (sc *SecureChannel) Close() {
 	if sc.Udp == nil || sc.Udp.Udp == nil {
 		return
 	}
+	sc.closeSession()
+	sc.Udp.Udp.Close()
+}
+
+func (sc *SecureChannel) closeSession() {
 	sr := EncodeStatusReport(StatusReportElements{
 		GeneralCode:  0,
 		ProtocolId:   0,
 		ProtocolCode: 3, //close session
 	})
 	sc.Send(sr)
-	sc.Udp.Udp.Close()
 }
