@@ -90,3 +90,13 @@ func TestNewSessionStartsWithFreshWindow(t *testing.T) {
 		t.Fatal("a fresh window must accept a counter the old session saw")
 	}
 }
+
+func TestSecureSessionAcceptsReorderedFirstMessages(t *testing.T) {
+	m := newSecureMRPSession()
+	if m.window.accept(5, true) || m.window.accept(4, true) {
+		t.Fatal("a reordered first message of a secure session counted as duplicate")
+	}
+	if !m.window.accept(5, true) {
+		t.Fatal("repeat of counter 5 not detected")
+	}
+}

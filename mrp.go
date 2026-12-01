@@ -262,3 +262,12 @@ func (m *mrpSession) close() {
 		m.drop(exchange)
 	}
 }
+
+// newSecureMRPSession starts an encrypted session: the peer's counter is new
+// for us, so every counter above 0 is fresh (4.6.5.4) and a reordered first
+// pair is not mistaken for a duplicate.
+func newSecureMRPSession() *mrpSession {
+	m := newMRPSession()
+	m.window = rxWindow{seen: math.MaxUint32, initialized: true}
+	return m
+}

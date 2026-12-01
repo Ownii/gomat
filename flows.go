@@ -83,7 +83,8 @@ func Spake2pExchange(pin int, udp *udpChannel) (SecureChannel, error) {
 		return SecureChannel{}, fmt.Errorf("pake3 is not success code: %d", status_report.StatusReport.ProtocolCode)
 	}
 
-	secure_channel = SecureChannel{
+	// A new value: the handshake's retransmission timers still hold &secure_channel.
+	pase := SecureChannel{
 		Udp:          udp,
 		decrypt_key:  sctx.decrypt_key,
 		encrypt_key:  sctx.encrypt_key,
@@ -91,11 +92,10 @@ func Spake2pExchange(pin int, udp *udpChannel) (SecureChannel, error) {
 		local_node:   []byte{0, 0, 0, 0, 0, 0, 0, 0},
 		session:      int(pbkdf_response_session),
 		ReadTimeout:  DefaultReadTimeout,
-		mrp:          newMRPSession(),
+		mrp:          newSecureMRPSession(),
 		localSession: paseLocalSession,
 	}
-
-	return secure_channel, nil
+	return pase, nil
 }
 
 // SigmaExhange establishes secure session using CASE (Certificate Authenticated Session Establishment)
@@ -153,14 +153,16 @@ func SigmaExchange(fabric *Fabric, controller_id uint64, device_id uint64, secur
 			sigma_result.StatusReport.ProtocolId, sigma_result.StatusReport.ProtocolCode)
 	}
 
-	secure_channel.decrypt_key = sigma_context.r2ikey
-	secure_channel.encrypt_key = sigma_context.i2rkey
-	secure_channel.remote_node = id_to_bytes(device_id)
-	secure_channel.local_node = id_to_bytes(controller_id)
-	secure_channel.session = sigma_context.session
-	secure_channel.mrp = newMRPSession()
-	secure_channel.localSession = caseLocalSession
-	return secure_channel, nil
+	// A copy: the handshake's retransmission timers still hold &secure_channel.
+	operational := secure_channel
+	operational.decrypt_key = sigma_context.r2ikey
+	operational.encrypt_key = sigma_context.i2rkey
+	operational.remote_node = id_to_bytes(device_id)
+	operational.local_node = id_to_bytes(controller_id)
+	operational.session = sigma_context.session
+	operational.mrp = newSecureMRPSession()
+	operational.localSession = caseLocalSession
+	return operational, nil
 }
 
 // Commission performs commissioning procedure on device with device_ip ip address
