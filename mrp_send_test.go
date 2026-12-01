@@ -18,6 +18,8 @@ type fakePeer struct {
 	t       *testing.T
 	conn    *net.UDPConn
 	counter uint32
+	session uint16 // session ID the peer puts on its messages
+	last    []byte // last datagram the peer sent
 }
 
 type datagram struct {
@@ -84,7 +86,7 @@ func (p *fakePeer) next() datagram {
 func (p *fakePeer) send(to net.Addr, flags byte, opcode Opcode, exchange uint16, ackCounter uint32, payload []byte) uint32 {
 	p.counter++
 	var b bytes.Buffer
-	msg := MessageHeader{MessageCounter: p.counter}
+	msg := MessageHeader{sessionId: p.session, MessageCounter: p.counter}
 	msg.Encode(&b)
 	proto := ProtocolMessageHeader{ExchangeFlags: flags, Opcode: opcode, ExchangeId: exchange, ProtocolId: ProtocolIdInteraction}
 	proto.Encode(&b)
@@ -92,10 +94,15 @@ func (p *fakePeer) send(to net.Addr, flags byte, opcode Opcode, exchange uint16,
 		b.Write([]byte{byte(ackCounter), byte(ackCounter >> 8), byte(ackCounter >> 16), byte(ackCounter >> 24)})
 	}
 	b.Write(payload)
-	if _, err := p.conn.WriteTo(b.Bytes(), to); err != nil {
+	p.last = b.Bytes()
+	p.resend(to)
+	return p.counter
+}
+
+func (p *fakePeer) resend(to net.Addr) {
+	if _, err := p.conn.WriteTo(p.last, to); err != nil {
 		p.t.Fatal(err)
 	}
-	return p.counter
 }
 
 func (p *fakePeer) standaloneAck(to net.Addr, exchange uint16, counter uint32) {

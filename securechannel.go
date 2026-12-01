@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/aes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -98,84 +100,111 @@ func StartSecureChannel(remote_ip net.IP, remote_port, local_port int) (SecureCh
 	}, nil
 }
 
+// Receive returns the next message of this session. Standalone acks,
+// duplicates, packets of other sessions and packets that fail authentication
+// are consumed here and never returned (Core 4.6.5, 4.12.5.2).
 func (sc *SecureChannel) Receive() (DecodedGeneric, error) {
+	var deadline time.Time
 	if sc.ReadTimeout > 0 {
-		sc.Udp.Udp.SetReadDeadline(time.Now().Add(sc.ReadTimeout))
+		deadline = time.Now().Add(sc.ReadTimeout)
 	}
-	data, err := sc.Udp.receive()
-	if err != nil {
-		return DecodedGeneric{}, err
-	}
-	decode_buffer := bytes.NewBuffer(data)
-	var out DecodedGeneric
-	out.MessageHeader.Decode(decode_buffer)
-	add := data[:len(data)-decode_buffer.Len()]
-	proto := decode_buffer.Bytes()
-
-	if len(sc.decrypt_key) > 0 {
-		nonce := make_nonce3(out.MessageHeader.MessageCounter, sc.remote_node)
-		c, err := aes.NewCipher(sc.decrypt_key)
-		if err != nil {
+	// Also clears a deadline a give-up set to wake an earlier Receive.
+	sc.Udp.Udp.SetReadDeadline(deadline)
+	for {
+		if err := sc.takeGiveUp(); err != nil {
 			return DecodedGeneric{}, err
 		}
-		ccm, err := ccm.NewCCM(c, 16, len(nonce))
+		data, err := sc.Udp.receive()
 		if err != nil {
+			if gaveUp := sc.takeGiveUp(); gaveUp != nil {
+				return DecodedGeneric{}, gaveUp
+			}
+			// A give-up of another session on the same socket woke us early.
+			if errors.Is(err, os.ErrDeadlineExceeded) && (deadline.IsZero() || time.Now().Before(deadline)) {
+				sc.Udp.Udp.SetReadDeadline(deadline)
+				continue
+			}
 			return DecodedGeneric{}, err
 		}
-		ciphertext := proto
-		decbuf := []byte{}
-		outx, err := ccm.Open(decbuf, nonce, ciphertext, add)
-		if err != nil {
-			return DecodedGeneric{}, err
+		out, ok := sc.open(data)
+		if !ok || !sc.processReliability(out) {
+			continue
 		}
-
-		decoder := bytes.NewBuffer(outx)
-
-		out.ProtocolHeader.Decode(decoder)
-		if len(decoder.Bytes()) > 0 {
-			tlvdata := make([]byte, decoder.Len())
-			n, _ := decoder.Read(tlvdata)
-			out.Payload = tlvdata[:n]
-		}
-	} else {
-		out.ProtocolHeader.Decode(decode_buffer)
-		if len(decode_buffer.Bytes()) > 0 {
-			tlvdata := make([]byte, decode_buffer.Len())
-			n, _ := decode_buffer.Read(tlvdata)
-			out.Payload = tlvdata[:n]
-		}
-	}
-
-	if sc.mrp != nil {
-		sc.mrp.received(out.ProtocolHeader)
-	}
-
-	if out.ProtocolHeader.ProtocolId == 0 {
-		if out.ProtocolHeader.Opcode == SEC_CHAN_OPCODE_ACK { // standalone ack
-			return sc.Receive()
-		}
-	}
-
-	ack := ackGen(out.ProtocolHeader, out.MessageHeader.MessageCounter)
-	sc.Send(ack)
-
-	if out.ProtocolHeader.ProtocolId == 0 {
-		if out.ProtocolHeader.Opcode == SEC_CHAN_OPCODE_STATUS_REP { // status report
+		if out.ProtocolHeader.ProtocolId == ProtocolIdSecureChannel && out.ProtocolHeader.Opcode == SEC_CHAN_OPCODE_STATUS_REP {
 			buf := bytes.NewBuffer(out.Payload)
 			binary.Read(buf, binary.LittleEndian, &out.StatusReport.GeneralCode)
 			binary.Read(buf, binary.LittleEndian, &out.StatusReport.ProtocolId)
 			binary.Read(buf, binary.LittleEndian, &out.StatusReport.ProtocolCode)
 			return out, nil
 		}
-	}
-	if len(out.Payload) > 0 {
-		tlv, err := mattertlv.Decode(out.Payload)
-		if err != nil {
-			return DecodedGeneric{}, fmt.Errorf("TLV decode: %w", err)
+		if len(out.Payload) > 0 {
+			tlv, err := mattertlv.Decode(out.Payload)
+			if err != nil {
+				return DecodedGeneric{}, fmt.Errorf("TLV decode: %w", err)
+			}
+			out.Tlv = tlv
 		}
-		out.Tlv = tlv
+		return out, nil
 	}
-	return out, nil
+}
+
+// open decodes and decrypts one datagram; false means drop it.
+func (sc *SecureChannel) open(data []byte) (DecodedGeneric, bool) {
+	decode_buffer := bytes.NewBuffer(data)
+	var out DecodedGeneric
+	if err := out.MessageHeader.Decode(decode_buffer); err != nil {
+		return out, false
+	}
+	// Commissioning runs PASE and CASE on one socket; a late retransmission
+	// of the other session must not be read as ours.
+	if sc.mrp != nil && out.MessageHeader.sessionId != sc.localSession {
+		return out, false
+	}
+	add := data[:len(data)-decode_buffer.Len()]
+	body := decode_buffer
+
+	if len(sc.decrypt_key) > 0 {
+		nonce := make_nonce3(out.MessageHeader.MessageCounter, sc.remote_node)
+		c, err := aes.NewCipher(sc.decrypt_key)
+		if err != nil {
+			return out, false
+		}
+		ccm, err := ccm.NewCCM(c, 16, len(nonce))
+		if err != nil {
+			return out, false
+		}
+		plain, err := ccm.Open(nil, nonce, decode_buffer.Bytes(), add)
+		if err != nil {
+			return out, false
+		}
+		body = bytes.NewBuffer(plain)
+	}
+	out.ProtocolHeader.Decode(body)
+	if body.Len() > 0 {
+		out.Payload = append([]byte(nil), body.Bytes()...)
+	}
+	return out, true
+}
+
+// processReliability handles acks and duplicates; false means the message is
+// consumed by this layer.
+func (sc *SecureChannel) processReliability(out DecodedGeneric) bool {
+	proto := out.ProtocolHeader
+	counter := out.MessageHeader.MessageCounter
+	duplicate := sc.mrp != nil && sc.mrp.received(proto, counter, len(sc.decrypt_key) > 0)
+	if proto.ExchangeFlags&exchangeFlagsReliable != 0 {
+		sc.sendOnce(ackGen(proto, counter))
+	}
+	if proto.ProtocolId == ProtocolIdSecureChannel && proto.Opcode == SEC_CHAN_OPCODE_ACK {
+		return false
+	}
+	if duplicate {
+		if sc.OnDuplicate != nil {
+			sc.OnDuplicate(proto.ExchangeId, counter)
+		}
+		return false
+	}
+	return true
 }
 
 // Send sends Protocol Message via secure channel. It creates Matter Message by adding Message Header.

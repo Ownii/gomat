@@ -2,6 +2,7 @@ package gomat
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"sync"
@@ -213,19 +214,33 @@ func (m *mrpSession) drop(exchange uint16) {
 	}
 }
 
-// received notes peer activity and removes the pending message an ack refers to.
-func (m *mrpSession) received(proto ProtocolMessageHeader) {
+// received notes peer activity, removes the pending message an ack refers to
+// and reports whether the message is a duplicate.
+func (m *mrpSession) received(proto ProtocolMessageHeader, counter uint32, encrypted bool) (duplicate bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lastRx = time.Now()
-	if proto.ExchangeFlags&exchangeFlagsAcknowledge == 0 {
-		return
-	}
-	for exchange, p := range m.pending {
-		if p.counter == proto.ackCounter {
-			m.drop(exchange)
-			return
+	if proto.ExchangeFlags&exchangeFlagsAcknowledge != 0 {
+		for exchange, p := range m.pending {
+			if p.counter == proto.ackCounter {
+				m.drop(exchange)
+				break
+			}
 		}
+	}
+	return m.window.accept(counter, encrypted)
+}
+
+// takeGiveUp returns ErrNoAck once for a give-up nobody was told about.
+func (sc *SecureChannel) takeGiveUp() error {
+	if sc.mrp == nil {
+		return nil
+	}
+	select {
+	case exchange := <-sc.mrp.gaveUp:
+		return fmt.Errorf("exchange %d: %w", exchange, ErrNoAck)
+	default:
+		return nil
 	}
 }
 
