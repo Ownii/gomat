@@ -205,6 +205,23 @@ func CommissionWithProgress(fabric *Fabric, device_ip net.IP, pin int, controlle
 // CommissionAtPort works like CommissionWithProgress for a device listening on
 // another port than 5540, e.g. a Matterbridge child bridge.
 func CommissionAtPort(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, progress func(CommissionStep)) error {
+	return CommissionAtPortWith(fabric, device_ip, port, pin, controller_id, device_id, progress, CommissionOptions{})
+}
+
+// TestVendorID is Test Vendor #1 (Core 2.5.2), the AdminVendorId of a commissioner without its own
+// vendor ID.
+const TestVendorID uint16 = 0xFFF1
+
+// CommissionOptions sets AddNOC's AdminVendorId and lets the caller run its own steps on the PASE
+// session (Core 5.5). An error from a hook aborts the commissioning.
+type CommissionOptions struct {
+	AdminVendorID uint16                          // 0 means TestVendorID
+	Configure     func(pase *SecureChannel) error // after ArmFailSafe, before CSRRequest (step 8)
+	AfterAddNOC   func(pase *SecureChannel) error // after AddNOC, before CASE (step 13)
+}
+
+// CommissionAtPortWith works like CommissionAtPort with the given options.
+func CommissionAtPortWith(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, progress func(CommissionStep), opts CommissionOptions) error {
 	step := StepPASE
 	enter := func(s CommissionStep) {
 		step = s
@@ -212,13 +229,13 @@ func CommissionAtPort(fabric *Fabric, device_ip net.IP, port int, pin int, contr
 			progress(s)
 		}
 	}
-	if err := commission(fabric, device_ip, port, pin, controller_id, device_id, enter); err != nil {
+	if err := commission(fabric, device_ip, port, pin, controller_id, device_id, enter, opts); err != nil {
 		return &CommissionError{Step: step, Err: err}
 	}
 	return nil
 }
 
-func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, enter func(CommissionStep)) (err error) {
+func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_id, device_id uint64, enter func(CommissionStep), opts CommissionOptions) (err error) {
 	enter(StepPASE)
 	if controller_id == device_id {
 		return fmt.Errorf("controller_id and device_id must be different (both are %d); "+
@@ -251,8 +268,22 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 	if err := armFailSafe(&pase, readFailSafeExpiry(&pase)); err != nil {
 		return err
 	}
-	if err := addOperationalCredentials(&pase, fabric, controller_id, device_id); err != nil {
+	if opts.Configure != nil {
+		if err := opts.Configure(&pase); err != nil {
+			return err
+		}
+	}
+	vendorID := opts.AdminVendorID
+	if vendorID == 0 {
+		vendorID = TestVendorID
+	}
+	if err := addOperationalCredentials(&pase, fabric, controller_id, device_id, vendorID); err != nil {
 		return err
+	}
+	if opts.AfterAddNOC != nil {
+		if err := opts.AfterAddNOC(&pase); err != nil {
+			return err
+		}
 	}
 
 	enter(StepCASE)
@@ -272,7 +303,7 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 }
 
 // addOperationalCredentials runs CSRRequest, AddTrustedRootCertificate and AddNOC.
-func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, controller_id, device_id uint64) error {
+func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, controller_id, device_id uint64, admin_vendor_id uint16) error {
 	var tlvb mattertlv.TLVBuffer
 	tlvb.WriteOctetString(0, CreateRandomBytes(32))
 	to_send := EncodeIMInvokeRequest(0, 0x3e, 4, tlvb.Bytes(), false, randomUint16())
@@ -322,7 +353,7 @@ func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, co
 	tlv5.WriteOctetString(0, noc_matter)
 	tlv5.WriteOctetString(2, fabric.ipk) //ipk
 	tlv5.WriteUInt64(3, controller_id)   // admin subject !
-	tlv5.WriteUInt16(4, 101)             // admin vendorid ??
+	tlv5.WriteUInt16(4, admin_vendor_id)
 	to_send = EncodeIMInvokeRequest(0, 0x3e, 0x6, tlv5.Bytes(), false, randomUint16())
 
 	secure_channel.Send(to_send)
