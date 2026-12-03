@@ -99,7 +99,9 @@ func (ctx *SpakeCtx) Gen_w(passcode int, salt []byte, iterations int) {
 	curve := elliptic.P256()
 	w0b := new(big.Int)
 	w0b.SetBytes(w0)
-	ctx.W0 = w0b.Mod(w0b, curve.Params().N).Bytes()
+	// The transcript carries w0 at the full group size; Bytes() would drop a leading zero and the
+	// peer's key confirmation fails for that salt on every attempt.
+	ctx.W0 = w0b.Mod(w0b, curve.Params().N).FillBytes(make([]byte, 32))
 
 	w1b := new(big.Int)
 	w1b.SetBytes(w1)
