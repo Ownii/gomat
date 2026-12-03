@@ -94,6 +94,8 @@ func Spake2pExchange(pin int, udp *udpChannel) (SecureChannel, error) {
 		ReadTimeout:  DefaultReadTimeout,
 		mrp:          newSecureMRPSession(),
 		localSession: paseLocalSession,
+
+		AttestationChallenge: sctx.challenge,
 	}
 	return pase, nil
 }
@@ -218,6 +220,8 @@ type CommissionOptions struct {
 	AdminVendorID uint16                          // 0 means TestVendorID
 	Configure     func(pase *SecureChannel) error // after ArmFailSafe, before CSRRequest (step 8)
 	AfterAddNOC   func(pase *SecureChannel) error // after AddNOC, before CASE (step 13)
+	// CheckCSR validates the CSRResponse (Core 6.4.6.1) before the NOC is issued.
+	CheckCSR func(nocsrElements, attestationSignature, csrNonce []byte) error
 }
 
 // CommissionAtPortWith works like CommissionAtPort with the given options.
@@ -277,7 +281,7 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 	if vendorID == 0 {
 		vendorID = TestVendorID
 	}
-	if err := addOperationalCredentials(&pase, fabric, controller_id, device_id, vendorID); err != nil {
+	if err := addOperationalCredentials(&pase, fabric, controller_id, device_id, vendorID, opts.CheckCSR); err != nil {
 		return err
 	}
 	if opts.AfterAddNOC != nil {
@@ -303,9 +307,10 @@ func commission(fabric *Fabric, device_ip net.IP, port int, pin int, controller_
 }
 
 // addOperationalCredentials runs CSRRequest, AddTrustedRootCertificate and AddNOC.
-func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, controller_id, device_id uint64, admin_vendor_id uint16) error {
+func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, controller_id, device_id uint64, admin_vendor_id uint16, checkCSR func(nocsrElements, attestationSignature, csrNonce []byte) error) error {
+	csrNonce := CreateRandomBytes(32)
 	var tlvb mattertlv.TLVBuffer
-	tlvb.WriteOctetString(0, CreateRandomBytes(32))
+	tlvb.WriteOctetString(0, csrNonce)
 	to_send := EncodeIMInvokeRequest(0, 0x3e, 4, tlvb.Bytes(), false, randomUint16())
 	secure_channel.Send(to_send)
 
@@ -317,6 +322,11 @@ func addOperationalCredentials(secure_channel *SecureChannel, fabric *Fabric, co
 	nocsr := csr_resp.Tlv.GetOctetStringRec([]int{1, 0, 0, 1, 0})
 	if len(nocsr) == 0 {
 		return fmt.Errorf("nocsr not received")
+	}
+	if checkCSR != nil {
+		if err := checkCSR(nocsr, csr_resp.Tlv.GetOctetStringRec([]int{1, 0, 0, 1, 1}), csrNonce); err != nil {
+			return err
+		}
 	}
 	tlv2, err := mattertlv.Decode(nocsr)
 	if err != nil {

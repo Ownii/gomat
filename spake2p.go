@@ -87,6 +87,7 @@ type SpakeCtx struct {
 	Ka          []byte
 	encrypt_key []byte
 	decrypt_key []byte
+	challenge   []byte
 }
 
 func (ctx *SpakeCtx) Gen_w(passcode int, salt []byte, iterations int) {
@@ -168,6 +169,7 @@ func (ctx *SpakeCtx) calc_hash(seed []byte) error {
 	Xcryptkey := hkdf_sha256(ctx.Ke, nil, []byte("SessionKeys"), 16*3)
 	ctx.decrypt_key = Xcryptkey[16:32]
 	ctx.encrypt_key = Xcryptkey[:16]
+	ctx.challenge = Xcryptkey[32:48]
 	return nil
 }
 

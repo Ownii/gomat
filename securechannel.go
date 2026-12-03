@@ -38,6 +38,7 @@ func (ch *udpChannel) send(data []byte) error {
 	_, err := ch.Udp.WriteTo(data, &ch.Remote_address)
 	return err
 }
+
 // RecvBufSize is the size of the UDP receive buffer in bytes.
 const RecvBufSize = 64 * 1024
 
@@ -70,6 +71,9 @@ type SecureChannel struct {
 	Counter     uint32
 	session     int
 	ReadTimeout time.Duration
+	// AttestationChallenge is the session's out-of-band attestation challenge (Core 4.14.1); set
+	// for PASE sessions only.
+	AttestationChallenge []byte
 
 	// Peer holds the timings the peer advertises (SII/SAI/SAT); zero fields mean
 	// the spec defaults.
