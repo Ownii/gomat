@@ -1,6 +1,10 @@
 # gomat
 Simple matter protocol library
 
+> **This fork is frozen (2026-12-16).** Its code moved into the matter-controller repository
+> (`internal/core/matter/{connection,mattertlv,ccm,onboardingpayload}`), taken over from commit
+> `ccd3ab9`, and is maintained there. Nothing here is built or developed any further.
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/tom-code/gomat.svg)](https://pkg.go.dev/github.com/tom-code/gomat)
 ![go build](https://github.com/tom-code/gomat/actions/workflows/go.yml/badge.svg)
 [![Go Report Card](https://goreportcard.com/badge/github.com/tom-code/gomat)](https://goreportcard.com/report/github.com/tom-code/gomat)
